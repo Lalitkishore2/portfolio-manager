@@ -46,6 +46,7 @@ export function StudioRightInspector({
   } = useMakeStore();
 
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const [componentSearch, setComponentSearch] = useState("");
 
   // Deconstructivist Portfolio Design Tokens
   const defaultTokens = siteDocument?.tokens || {
@@ -140,7 +141,7 @@ export function StudioRightInspector({
         </div>
 
         {/* Top 5-Tab Strip */}
-        <div className="flex border-b border-white/[0.08] p-1 bg-[#1E1E1E] shrink-0 gap-0.5 no-scrollbar overflow-x-auto">
+        <div className="flex items-center border-b border-white/[0.08] p-1 bg-[#1E1E1E] shrink-0 gap-0.5 no-scrollbar overflow-x-auto">
           {[
             { id: "properties" as const, label: "Design", icon: Sliders },
             { id: "chat" as const, label: "Assistant", icon: Sparkles },
@@ -161,6 +162,19 @@ export function StudioRightInspector({
               <span>{label}</span>
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => {
+              setRightOpen(false);
+              setSelectedNodeId(null);
+              setSelectedFigmaElement(null);
+              iframeRef.current?.contentWindow?.postMessage({ type: "FIGMA_DESELECT" }, "*");
+            }}
+            className="w-6 h-6 rounded-md hover:bg-white/10 flex items-center justify-center text-zinc-400 hover:text-white transition-colors cursor-pointer shrink-0 ml-1"
+            title="Close inspector (Esc)"
+          >
+            <X size={13} />
+          </button>
         </div>
 
         {/* 1. PROPERTIES / DESIGN TAB */}
@@ -372,6 +386,64 @@ export function StudioRightInspector({
                 </div>
               </div>
             )}
+
+            {/* Components Tree Panel (Figma Make Exact: Filter components & hierarchical tree) */}
+            <div className="flex flex-col gap-2 p-3 bg-[#1E1E1E] border border-white/[0.08] rounded-xl shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Components Tree</span>
+                <span className="text-[10px] text-zinc-500 font-mono">6 nodes</span>
+              </div>
+
+              {/* Filter components search */}
+              <div className="h-7 bg-[#141414] border border-white/[0.08] rounded-lg px-2 flex items-center gap-1.5 text-xs">
+                <Search size={11} className="text-zinc-500 shrink-0" />
+                <input
+                  type="text"
+                  placeholder="Filter components..."
+                  value={componentSearch}
+                  onChange={(e) => setComponentSearch(e.target.value)}
+                  className="bg-transparent border-none outline-none text-[11px] text-zinc-200 placeholder-zinc-500 w-full"
+                />
+              </div>
+
+              {/* Tree list */}
+              <div className="flex flex-col gap-1 max-h-48 overflow-y-auto no-scrollbar pt-1 font-mono text-[11px]">
+                {[
+                  { id: "hero", label: "HeroSection", tag: "section", sublabel: "profile.tagline" },
+                  { id: "projects.aquadot", label: "AquaDot Card", tag: "article", sublabel: "projects.0" },
+                  { id: "projects.smartflow-iv", label: "SmartFlow IV Card", tag: "article", sublabel: "projects.1" },
+                  { id: "profile", label: "Profile & Bio", tag: "section", sublabel: "profile.bio" },
+                  { id: "skills", label: "Skills Tag Cloud", tag: "div", sublabel: "skills.tags" },
+                  { id: "experience", label: "Timeline Builder", tag: "div", sublabel: "experience.items" }
+                ]
+                  .filter(c => c.label.toLowerCase().includes(componentSearch.toLowerCase()) || c.sublabel.toLowerCase().includes(componentSearch.toLowerCase()))
+                  .map(c => {
+                    const isSelected = selectedNodeId === c.id || selectedNodeId?.startsWith(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedNodeId(c.id);
+                          iframeRef.current?.contentWindow?.postMessage({
+                            type: "FIGMA_SELECT_NODE",
+                            payload: c.id
+                          }, "*");
+                        }}
+                        className={`w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between transition-colors ${
+                          isSelected ? "bg-[#0D99FF]/20 text-[#0D99FF] font-semibold border border-[#0D99FF]/30" : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 truncate">
+                          <span className="text-[10px] text-purple-400 font-bold">❖</span>
+                          <span className="truncate">{c.label}</span>
+                        </div>
+                        <span className="text-[9px] text-zinc-500 font-mono">{c.sublabel}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
           </div>
         )}
 

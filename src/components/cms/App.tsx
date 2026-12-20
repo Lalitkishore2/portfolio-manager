@@ -40,7 +40,14 @@ export default function App({
 }) {
   const { siteDocument, setSiteDocument, addVersion, versions } = useMakeStore();
 
-  const [activeView, setActiveView] = useState<CMSView>("projects");
+  const [activeView, setActiveView] = useState<CMSView>(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const v = params.get("view");
+      if (v) return v as CMSView;
+    }
+    return "projects";
+  });
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [projectsSha, setProjectsSha] = useState(initialProjectsSha);
   const [profileSha, setProfileSha] = useState(initialProfileSha);
@@ -64,6 +71,14 @@ export default function App({
         addVersion("Initial Load", currentDoc);
       }
     }
+
+    function onPopState() {
+      const params = new URLSearchParams(window.location.search);
+      const v = params.get("view");
+      if (v) setActiveView(v as CMSView);
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
   const projects = currentDoc.projects || [];
@@ -76,6 +91,11 @@ export default function App({
   function handleNavigate(view: CMSView) {
     setActiveView(view);
     if (view !== "project-editor") setSelectedProjectId(null);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("view", view);
+      window.history.pushState({}, "", url.toString());
+    }
   }
 
   function handleSelectProject(id: string) {

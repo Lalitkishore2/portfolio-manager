@@ -6,6 +6,8 @@ import { StudioBrowserBar } from "./make/StudioBrowserBar";
 import { StudioCanvas } from "./make/StudioCanvas";
 import { StudioRightInspector } from "./make/StudioRightInspector";
 import { FigmaElement } from "./make/types";
+import { PublishModal } from "./ui/PublishModal";
+import { toast } from "sonner";
 
 interface MakePageProps {
   onBack: () => void;
@@ -35,6 +37,7 @@ export function MakePage({ onBack }: MakePageProps) {
   const [isCodeView, setIsCodeView] = useState<boolean>(false);
   const [currentPath, setCurrentPath] = useState<string>("/");
   const [mobileTab, setMobileTab] = useState<"ai" | "canvas" | "inspector">("ai");
+  const [publishModalOpen, setPublishModalOpen] = useState<boolean>(false);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -111,20 +114,39 @@ export function MakePage({ onBack }: MakePageProps) {
       if (e.key === "Escape") {
         setSelectedNodeId(null);
         setSelectedFigmaElement(null);
+        iframeRef.current?.contentWindow?.postMessage({ type: "FIGMA_DESELECT" }, "*");
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  /* ─── Synchronize Inspect Mode with Preview Iframe ────────────── */
+
+  useEffect(() => {
+    if (iframeRef.current?.contentWindow) {
+      iframeRef.current.contentWindow.postMessage({
+        type: "FIGMA_INSPECT_TOGGLE",
+        payload: isInspectEnabled
+      }, "*");
+    }
+    if (!isInspectEnabled) {
+      setSelectedFigmaElement(null);
+      setSelectedNodeId(null);
+      setRightOpen(false);
+    }
+  }, [isInspectEnabled]);
+
   /* ─── Iframe PostMessage Event Listener ──────────────────────── */
 
   useEffect(() => {
     function onMsg(event: MessageEvent) {
       if (event.data?.type === "FIGMA_ELEMENT_SELECTED") {
+        if (!useMakeStore.getState().isInspectEnabled) return;
         const payload = event.data.payload as FigmaElement;
         setSelectedFigmaElement(payload);
         if (payload.nodeId) setSelectedNodeId(payload.nodeId);
+        setRightOpen(true);
       }
       if (event.data?.type === "FIGMA_AUDIT_REPORT") {
         setAuditReport(event.data.payload);
@@ -188,7 +210,6 @@ export function MakePage({ onBack }: MakePageProps) {
     }, 600);
 
     try {
-      const before = JSON.parse(JSON.stringify(siteDocument[targetSection] || {}));
       const res = await fetch("/api/make", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -196,28 +217,35 @@ export function MakePage({ onBack }: MakePageProps) {
       });
 
       clearInterval(interval);
-      if (!res.ok) throw new Error(await res.text() || "API failed");
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText || "AI Generation failed");
+      }
 
       const result = await res.json();
       const after = result.patch;
+      const resolvedSection = result.targetSection || targetSection;
+      const before = JSON.parse(JSON.stringify(siteDocument[resolvedSection] || {}));
 
       setGhostDiff({ before, after });
-      const newDoc = { ...siteDocument, [targetSection]: after };
+      const newDoc = { ...siteDocument, [resolvedSection]: after };
       setSiteDocument(newDoc);
+      setTargetSection(resolvedSection);
       handleReload();
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          type: "bot",
-          content: `Done! I've updated the "${targetSection}" section. Review the preview on the right canvas.`,
-        },
-      ]);
+      setMessages((prev) => prev.map((m) => m.id === reasoningId ? {
+        id: reasoningId,
+        type: "bot",
+        content: `Done! I've updated the "${resolvedSection}" section based on your prompt. Review the live preview on the right canvas.`,
+      } : m));
       setGenerationState("result");
     } catch (err: any) {
       clearInterval(interval);
-      setMessages((prev) => [...prev, { id: crypto.randomUUID(), type: "error", content: err?.message || "Something went wrong." }]);
+      setMessages((prev) => prev.map((m) => m.id === reasoningId ? {
+        id: reasoningId,
+        type: "error",
+        content: err?.message || "Something went wrong."
+      } : m));
       setGenerationState("idle");
     }
   }
@@ -252,6 +280,20 @@ export function MakePage({ onBack }: MakePageProps) {
         handleReload();
       }
     } catch { alert("Invalid JSON"); }
+  }
+
+  async function handleConfirmPublish(message: string) {
+    try {
+      const res = await fetch("/api/publish", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to push to GitHub");
+      }
+      toast.success(data.message || `Changes published: ${message}`);
+    } catch (e: any) {
+      toast.error(e.message || "Failed to push to GitHub");
+      throw e;
+    }
   }
 
   async function handleRevert(v: any) {
@@ -351,7 +393,7 @@ export function MakePage({ onBack }: MakePageProps) {
       </div>
 
       {/* 1. Left Column: AI Conversation Sidebar (Exact Figma Make Layout) */}
-      <div className={`md:flex h-full shrink-0 ${mobileTab === "ai" ? "flex flex-1 w-full pt-10 md:pt-0" : "hidden"}`}>
+      <div className={`h-full shrink-0 ${mobileTab === "ai" ? "flex flex-1 w-full pt-10 md:pt-0" : "hidden"} md:flex md:flex-initial md:w-auto`}>
         <StudioAiSidebar
           onBack={onBack}
           targetSection={targetSection}
@@ -370,9 +412,7 @@ export function MakePage({ onBack }: MakePageProps) {
           currentPath={currentPath}
           onNavigatePath={handleNavigatePath}
           onReload={handleReload}
-          isCodeView={isCodeView}
-          setIsCodeView={setIsCodeView}
-          handleSaveCode={handleSaveCode}
+          onOpenPublishModal={() => setPublishModalOpen(true)}
         />
 
         {/* Center Live Canvas Workspace */}
@@ -380,27 +420,26 @@ export function MakePage({ onBack }: MakePageProps) {
           <StudioCanvas
             iframeRef={iframeRef}
             selectedFigmaElement={selectedFigmaElement}
-            isCodeView={isCodeView}
-            rawCode={rawCode}
-            setRawCode={setRawCode}
-            handleSaveCode={handleSaveCode}
+            onReloadPreview={handleReload}
           />
 
-          {/* Slide-out Right Inspector Panel (Preserving extra design features) */}
-          <StudioRightInspector
-            iframeRef={iframeRef}
-            selectedFigmaElement={selectedFigmaElement}
-            setSelectedFigmaElement={setSelectedFigmaElement}
-            saveContentEdits={saveContentEdits}
-            rawCode={rawCode}
-            setRawCode={setRawCode}
-            handleSaveCode={handleSaveCode}
-            handleRevert={handleRevert}
-            handleAccept={handleAccept}
-            handleDiscard={handleDiscard}
-            runAudit={runAudit}
-            startGeneration={startGeneration}
-          />
+          {/* Slide-out Right Inspector Panel (Visible when Edit/Inspect is active) */}
+          {isInspectEnabled && (
+            <StudioRightInspector
+              iframeRef={iframeRef}
+              selectedFigmaElement={selectedFigmaElement}
+              setSelectedFigmaElement={setSelectedFigmaElement}
+              saveContentEdits={saveContentEdits}
+              rawCode={rawCode}
+              setRawCode={setRawCode}
+              handleSaveCode={handleSaveCode}
+              handleRevert={handleRevert}
+              handleAccept={handleAccept}
+              handleDiscard={handleDiscard}
+              runAudit={runAudit}
+              startGeneration={startGeneration}
+            />
+          )}
         </div>
       </div>
 
@@ -423,6 +462,13 @@ export function MakePage({ onBack }: MakePageProps) {
           />
         </div>
       )}
+
+      {/* GitHub Sync & Publish Modal */}
+      <PublishModal
+        isOpen={publishModalOpen}
+        onClose={() => setPublishModalOpen(false)}
+        onConfirmPublish={handleConfirmPublish}
+      />
     </div>
   );
 }
